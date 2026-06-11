@@ -26,3 +26,4 @@ go.work
 *.Ex0*
 *.vhd
 .vscode
+cmd/testdata/*

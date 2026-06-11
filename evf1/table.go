@@ -76,6 +76,10 @@ type EWFTableSection struct {
 	SectorOffset int64
 	Size         int64
 	Offset       int64
+
+	// chunkDataSize is the uncompressed size in bytes of a single chunk
+	// (sectors-per-chunk * sector-size). Used as a decompression size hint.
+	chunkDataSize int
 }
 
 func newTable() *EWFTableSection {
@@ -105,6 +109,7 @@ func (d *EWFTableSection) Decode(fh io.ReadSeeker, section *EWFSectionDescriptor
 	d.SectorCount = int64(d.Header.NumEntries) * int64(segment.Volume.Data.GetSectorCount())
 	d.SectorOffset = -1 // uninitialized
 	d.Size = d.SectorCount * int64(segment.Volume.Data.GetSectorSize())
+	d.chunkDataSize = int(segment.Volume.Data.GetSectorCount()) * int(segment.Volume.Data.GetSectorSize())
 
 	return nil
 }
@@ -256,7 +261,7 @@ func (t *EWFTableSection) readChunk(chunk int64) ([]byte, error) {
 	}
 
 	if compressed {
-		return shared.DecompressZlib(buf)
+		return shared.DecompressZlib(buf, t.chunkDataSize)
 	}
 
 	return buf, nil

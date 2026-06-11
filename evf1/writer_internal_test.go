@@ -39,7 +39,7 @@ func TestEVF1TableBaseOffsetAnd31BitRelativeOffsets(t *testing.T) {
 		t.Fatalf("expected 2 entries in table0, got %d", got)
 	}
 	// entry0: rel=0, compressed flag set
-	if (t0.Entries.Data[0]>>31) != 1 {
+	if (t0.Entries.Data[0] >> 31) != 1 {
 		t.Fatalf("table0 entry0 compressed flag not set: %#x", t0.Entries.Data[0])
 	}
 	if (t0.Entries.Data[0] & 0x7FFFFFFF) != 0 {
@@ -47,7 +47,7 @@ func TestEVF1TableBaseOffsetAnd31BitRelativeOffsets(t *testing.T) {
 	}
 	// entry1: rel = nearLimit - base
 	wantRel1 := uint32(nearLimit - base)
-	if (t0.Entries.Data[1]>>31) != 1 {
+	if (t0.Entries.Data[1] >> 31) != 1 {
 		t.Fatalf("table0 entry1 compressed flag not set: %#x", t0.Entries.Data[1])
 	}
 	if gotRel1 := (t0.Entries.Data[1] & 0x7FFFFFFF); gotRel1 != wantRel1 {
@@ -61,11 +61,10 @@ func TestEVF1TableBaseOffsetAnd31BitRelativeOffsets(t *testing.T) {
 	if got := len(t1.Entries.Data); got != 1 {
 		t.Fatalf("expected 1 entry in table1, got %d", got)
 	}
-	if (t1.Entries.Data[0]>>31) != 1 {
+	if (t1.Entries.Data[0] >> 31) != 1 {
 		t.Fatalf("table1 entry0 compressed flag not set: %#x", t1.Entries.Data[0])
 	}
 	if (t1.Entries.Data[0] & 0x7FFFFFFF) != 0 {
 		t.Fatalf("table1 entry0 rel offset mismatch: got %#x want 0", t1.Entries.Data[0]&0x7FFFFFFF)
 	}
 }
-

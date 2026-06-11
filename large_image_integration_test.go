@@ -19,7 +19,6 @@ import (
 // Enable it locally with:
 //
 //	EWF_TESTDATA_DD=/path/to/your/image.001 go test -run TestLargeDDImageWriteRead ./...
-//
 func TestLargeDDImageWriteRead(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping large integration test in -short mode")

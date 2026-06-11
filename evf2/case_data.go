@@ -66,7 +66,7 @@ func (ewfHeader *EWFCaseDataSection) Decode(fh io.ReadSeeker, section *EWFSectio
 		return err
 	}
 
-	data, err := decompressorFunc(rd)
+	data, err := decompressorFunc(rd, 0)
 	if err != nil {
 		return err
 	}

@@ -78,7 +78,7 @@ func (ewfHeader *EWFHeaderSection) Decode(fh io.ReadSeeker, section *EWFSectionD
 		return err
 	}
 
-	data, err := shared.DecompressZlib(rd)
+	data, err := shared.DecompressZlib(rd, 0)
 	if err != nil {
 		return err
 	}

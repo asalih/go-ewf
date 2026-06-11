@@ -88,4 +88,3 @@ func TestEVF2WriterSplitsTablesAndReadsAcrossBoundary(t *testing.T) {
 		t.Fatalf("data mismatch after ReadAt at offset %d", off)
 	}
 }
-

@@ -46,6 +46,11 @@ type EWFSegment struct {
 	sectorCount  int64
 	sectorOffset int64
 	tableOffsets []int64
+
+	// entryCache is the reader-wide table-entry block cache, shared across all
+	// segments. It is nil for segments built outside OpenEWF, in which case the
+	// table sections fall back to loading the full entry array.
+	entryCache *tableEntryCache
 }
 
 func NewEWFSegment(fh io.ReadSeeker) (*EWFSegment, error) {

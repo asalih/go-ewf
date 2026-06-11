@@ -21,13 +21,19 @@ type EWFReader struct {
 	decompressor shared.Decompressor
 	segments     *list.List
 	position     int64
+
+	// tableCache is a reader-wide, bounded LRU of table-entry blocks shared by
+	// every segment, so chunk-lookup memory stays bounded regardless of image
+	// size.
+	tableCache *tableEntryCache
 }
 
 func OpenEWF(fhs ...io.ReadSeeker) (*EWFReader, error) {
 	ewf := &EWFReader{
-		segments:  list.New(),
-		ChunkSize: 0,
-		EWFSize:   0,
+		segments:   list.New(),
+		ChunkSize:  0,
+		EWFSize:    0,
+		tableCache: newTableEntryCache(tableEntryCacheMaxBlocks),
 	}
 
 	allSegments := make([]*EWFSegment, 0)
@@ -36,6 +42,7 @@ func OpenEWF(fhs ...io.ReadSeeker) (*EWFReader, error) {
 		if err != nil {
 			return nil, err
 		}
+		segment.entryCache = ewf.tableCache
 
 		allSegments = append(allSegments, segment)
 	}
@@ -84,11 +91,15 @@ func OpenEWF(fhs ...io.ReadSeeker) (*EWFReader, error) {
 
 	ewf.ChunkSize = uint32(sc) * uint32(ss)
 
-	cc, err := ewf.First.CaseData.GetChunkCount()
+	totalSectors, err := ewf.First.DeviceInformation.GetTotalSectorCount()
 	if err != nil {
-		return nil, err
+		cc, chunkErr := ewf.First.CaseData.GetChunkCount()
+		if chunkErr != nil {
+			return nil, err
+		}
+		totalSectors = int64(cc) * int64(sc)
 	}
-	ewf.EWFSize = int64(cc) * int64(ewf.ChunkSize)
+	ewf.EWFSize = totalSectors * int64(ss)
 
 	return ewf, nil
 }
@@ -207,10 +218,11 @@ func (ewf *EWFReader) Segment(index int) (*EWFSegment, *list.Element, error) {
 	}
 	if !seg.isDecoded {
 		var prevSeg *EWFSegment
-		if pe := elem.Prev(); pe != nil {
-			prevSeg, ok = pe.Value.(*EWFSegment)
-			if !ok {
-				return nil, nil, errors.New("invalid previous segment")
+		if index > 0 {
+			var err error
+			prevSeg, _, err = ewf.Segment(index - 1)
+			if err != nil {
+				return nil, nil, err
 			}
 		}
 		err := seg.Decode(prevSeg, ewf.decompressor)
@@ -237,6 +249,19 @@ func (ewf *EWFReader) calculateIndex(sector int64) (int, error) {
 
 func (ewf *EWFReader) readSectors(sector int64, count int64) ([]byte, error) {
 	buf := make([]byte, 0)
+
+	// Check if we're at or past the end of the image
+	if ewf.segments.Len() == 0 {
+		return buf, io.EOF
+	}
+	lastSeg, _, err := ewf.Segment(ewf.segments.Len() - 1)
+	if err != nil {
+		return nil, err
+	}
+	totalSectors := lastSeg.sectorOffset + lastSeg.sectorCount
+	if sector >= totalSectors {
+		return buf, io.EOF
+	}
 
 	segmentIdx, err := ewf.calculateIndex(sector)
 	if err != nil {

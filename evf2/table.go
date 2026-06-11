@@ -98,6 +98,10 @@ type EWFTableSection struct {
 	SectorOffset int64
 	Size         int64
 	Offset       int64
+
+	// chunkDataSize is the uncompressed size in bytes of a single chunk
+	// (sectors-per-chunk * sector-size). Used as a decompression size hint.
+	chunkDataSize int
 }
 
 func newTable() *EWFTableSection {
@@ -118,8 +122,7 @@ func (d *EWFTableSection) Decode(fh io.ReadSeeker, section *EWFSectionDescriptor
 		return err
 	}
 
-	err := d.readData()
-	if err != nil {
+	if err := d.readData(); err != nil {
 		return err
 	}
 
@@ -134,6 +137,7 @@ func (d *EWFTableSection) Decode(fh io.ReadSeeker, section *EWFSectionDescriptor
 	d.SectorCount = int64(d.Header.NumEntries) * int64(sc)
 	d.SectorOffset = -1 // uninitialized
 	d.Size = d.SectorCount * int64(ss)
+	d.chunkDataSize = sc * ss
 
 	return nil
 }
@@ -192,11 +196,53 @@ func (t *EWFTableSection) readData() error {
 	return nil
 }
 
-func (t *EWFTableSection) getEntry(index int64) (entryPosition EWFTableSectionEntry, err error) {
-	if t.Header.NumEntries > 0 && len(t.Entries.Data) > 0 {
+func (t *EWFTableSection) getEntry(index int64) (EWFTableSectionEntry, error) {
+	// In-memory entries (the writer path, or a table that was fully loaded by
+	// the fallback below) take priority.
+	if len(t.Entries.Data) > 0 {
 		return t.Entries.Data[index], nil
 	}
+	if c := t.entryCache(); c != nil {
+		return t.getEntryFromCache(c, index)
+	}
+	return t.loadEntriesAndGet(index)
+}
 
+// getEntryFromCache decodes a single entry from a bounded LRU of 1MB blocks,
+// reading only the block that holds the entry rather than the whole table. The
+// 1MB block size is a multiple of tableEntrySize, so an entry never straddles a
+// block boundary.
+func (t *EWFTableSection) getEntryFromCache(c *tableEntryCache, index int64) (EWFTableSectionEntry, error) {
+	var e EWFTableSectionEntry
+
+	entryByteOff := index * tableEntrySize
+	blockIdx := entryByteOff / tableEntryBlockSize
+	inBlock := entryByteOff - blockIdx*tableEntryBlockSize
+	blockStart := t.Entries.position + blockIdx*tableEntryBlockSize
+
+	fillLen := int64(tableEntryBlockSize)
+	if rem := int64(t.Header.NumEntries)*tableEntrySize - blockIdx*tableEntryBlockSize; rem < fillLen {
+		fillLen = rem
+	}
+
+	block, err := c.block(t.fh, tableBlockKey{seg: t.segmentNumber(), off: blockStart}, int(fillLen))
+	if err != nil {
+		return e, err
+	}
+	if inBlock+tableEntrySize > int64(len(block)) {
+		return e, errors.New("table entry out of block bounds")
+	}
+
+	e.DataOffset = binary.LittleEndian.Uint64(block[inBlock:])
+	e.Size = binary.LittleEndian.Uint32(block[inBlock+8:])
+	e.DataFlags = binary.LittleEndian.Uint32(block[inBlock+12:])
+	return e, nil
+}
+
+// loadEntriesAndGet is the fallback used when no shared cache is available (e.g.
+// tables built outside OpenEWF): it loads and caches the full entry array once,
+// preserving the original behavior.
+func (t *EWFTableSection) loadEntriesAndGet(index int64) (entryPosition EWFTableSectionEntry, err error) {
 	cpos, err := t.fh.Seek(0, io.SeekCurrent)
 	if err != nil {
 		return
@@ -222,6 +268,20 @@ func (t *EWFTableSection) getEntry(index int64) (entryPosition EWFTableSectionEn
 
 	entryPosition = t.Entries.Data[index]
 	return
+}
+
+func (t *EWFTableSection) entryCache() *tableEntryCache {
+	if t.Segment == nil {
+		return nil
+	}
+	return t.Segment.entryCache
+}
+
+func (t *EWFTableSection) segmentNumber() int {
+	if t.Segment == nil || t.Segment.EWFHeader == nil {
+		return 0
+	}
+	return int(t.Segment.EWFHeader.SegmentNumber)
 }
 
 func (t *EWFTableSection) readChunk(chunk int64) ([]byte, error) {
@@ -260,7 +320,7 @@ func (t *EWFTableSection) readChunk(chunk int64) ([]byte, error) {
 	}
 
 	if entry.DataFlags&EWF_CHUNK_DATA_FLAG_IS_COMPRESSED != 0 { // COMPRESSED
-		return t.decompressorFunc(buf)
+		return t.decompressorFunc(buf, t.chunkDataSize)
 	}
 
 	if entry.DataFlags&EWF_CHUNK_DATA_FLAG_HAS_CHECKSUM != 0 { // CHECKSUM

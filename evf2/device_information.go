@@ -58,7 +58,7 @@ func (ewfHeader *EWFDeviceInformationSection) Decode(fh io.ReadSeeker, section *
 		return err
 	}
 
-	data, err := decompressorFunc(rd)
+	data, err := decompressorFunc(rd, 0)
 	if err != nil {
 		return err
 	}
@@ -154,4 +154,12 @@ func (c *EWFDeviceInformationSection) GetSectorSize() (int, error) {
 		return 0, errors.New("device info has no sector size")
 	}
 	return strconv.Atoi(strings.TrimSpace(bp))
+}
+
+func (c *EWFDeviceInformationSection) GetTotalSectorCount() (int64, error) {
+	ts, ok := c.KeyValue[string(EWF_DEVICE_INFO_NUMBER_OF_SECTORS)]
+	if !ok {
+		return 0, errors.New("device info has no total sector count")
+	}
+	return strconv.ParseInt(strings.TrimSpace(ts), 10, 64)
 }
