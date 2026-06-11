@@ -33,29 +33,42 @@ func DecompressBZip2(val []byte, sizeHint int) ([]byte, error) {
 // (and the rest of the flate state) for every chunk.
 var zlibReaderPool sync.Pool
 
+type zlibReadResetCloser interface {
+	io.ReadCloser
+	zlib.Resetter
+}
+
 func DecompressZlib(val []byte, sizeHint int) ([]byte, error) {
 	br := bytes.NewReader(val)
 
 	var zr io.ReadCloser
+	var reusable zlibReadResetCloser
 	if v := zlibReaderPool.Get(); v != nil {
-		zr = v.(io.ReadCloser)
-		// Tolerate io.EOF exactly like the cold zlib.NewReader path below so
-		// that empty/degenerate inputs behave identically whether or not the
-		// reader came from the pool. Any other error means the reader is in an
-		// unknown state, so drop it instead of returning it to the pool.
-		if err := zr.(zlib.Resetter).Reset(br, nil); err != nil && err != io.EOF {
-			return nil, err
+		if pooled, ok := v.(zlibReadResetCloser); ok {
+			reusable = pooled
+			zr = pooled
 		}
-	} else {
+		if reusable != nil {
+			if err := reusable.Reset(br, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if zr == nil {
 		var err error
 		zr, err = zlib.NewReader(br)
-		if err != nil && err != io.EOF {
+		if err != nil {
 			return nil, err
+		}
+		if resetter, ok := zr.(zlibReadResetCloser); ok {
+			reusable = resetter
 		}
 	}
 	defer func() {
 		_ = zr.Close()
-		zlibReaderPool.Put(zr)
+		if reusable != nil {
+			zlibReaderPool.Put(reusable)
+		}
 	}()
 
 	return readAll(zr, sizeHint)

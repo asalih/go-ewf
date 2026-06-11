@@ -57,7 +57,11 @@ func TestTableEntryCacheMatchesFullLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	defer rf.Close()
+	defer func() {
+		if err := rf.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 
 	reader, err := OpenEWF(rf)
 	if err != nil {
